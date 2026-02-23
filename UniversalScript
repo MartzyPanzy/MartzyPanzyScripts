@@ -1,0 +1,1106 @@
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService      = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local C = {
+	BG       = Color3.fromRGB(28,  10,  20),
+	PANEL    = Color3.fromRGB(42,  18,  32),
+	ACCENT   = Color3.fromRGB(80,  35,  60),
+	HOVER    = Color3.fromRGB(110, 50,  80),
+	STROKE   = Color3.fromRGB(180, 80,  130),
+	TEXT     = Color3.fromRGB(255, 210, 235),
+	SUBTEXT  = Color3.fromRGB(200, 130, 170),
+	ENABLED  = Color3.fromRGB(220, 80,  140),
+	DISABLED = Color3.fromRGB(120, 40,  70),
+	SLIDER   = Color3.fromRGB(180, 70,  120),
+	KNOB     = Color3.fromRGB(255, 180, 220),
+	SELECTED = Color3.fromRGB(150, 55,  100),
+}
+local BG_T  = 0.20
+local PNL_T = 0.12
+
+local guiOpen        = true
+local activeCategory = "Walkspeed"
+
+local wsEnabled = false
+local wsValue   = 16
+local wsLoop    = nil
+
+local abEnabled         = false
+local abKeybind         = Enum.KeyCode.Q
+local abEnableKeybind   = Enum.KeyCode.Unknown
+local abSensitivity     = 0.5
+local abMode            = "Body"
+local abFOV             = 120
+local abFOVVisible      = true
+local abConn            = nil
+local abKeybindConn     = nil
+local abEnableKbConn    = nil
+local settingBind       = false
+local settingEnableBind = false
+local abToggleBtn       = nil
+local keybindLabel      = nil
+local abEnableKbLabel   = nil
+local modeButtons       = {}
+
+local espEnabled   = false
+local espBoxes     = false
+local espNames     = true
+local espHealthBar = true
+local espConn      = nil
+local espObjects   = {}
+local espToggleBtn = nil
+
+local flyEnabled         = false
+local flySpeed           = 50
+local flyKeybind         = Enum.KeyCode.F
+local flyEnableKeybind   = Enum.KeyCode.Unknown
+local flyConn            = nil
+local flyKeybindConn     = nil
+local flyEnableKbConn    = nil
+local flyToggleBtn       = nil
+local flyKbLabel         = nil
+local flyEnableKbLabel   = nil
+local settingFlyBind       = false
+local settingFlyEnableBind = false
+
+local CONFIG_FILE = "UltimateScript_config.json"
+
+local function saveConfig()
+	local ok, err = pcall(function()
+		writefile(CONFIG_FILE, HttpService:JSONEncode({
+			wsValue          = wsValue,
+			wsEnabled        = wsEnabled,
+			abEnabled        = abEnabled,
+			abKeybind        = abKeybind.Name,
+			abEnableKeybind  = abEnableKeybind.Name,
+			abSensitivity    = abSensitivity,
+			abMode           = abMode,
+			abFOV            = abFOV,
+			abFOVVisible     = abFOVVisible,
+			espEnabled       = espEnabled,
+			espNames         = espNames,
+			espHealthBar     = espHealthBar,
+			espBoxes         = espBoxes,
+			flyEnabled       = flyEnabled,
+			flySpeed         = flySpeed,
+			flyKeybind       = flyKeybind.Name,
+			flyEnableKeybind = flyEnableKeybind.Name,
+		}))
+	end)
+	if not ok then warn("[UltimateScript] saveConfig failed: " .. tostring(err)) end
+end
+
+local function loadConfig()
+	local ok, data = pcall(function()
+		if not isfile(CONFIG_FILE) then return nil end
+		return HttpService:JSONDecode(readfile(CONFIG_FILE))
+	end)
+	if not ok or not data then return end
+	wsValue       = tonumber(data.wsValue)       or wsValue
+	wsEnabled     = data.wsEnabled     == true
+	abEnabled     = data.abEnabled     == true
+	abSensitivity = tonumber(data.abSensitivity) or abSensitivity
+	abMode        = data.abMode        or abMode
+	abFOV         = tonumber(data.abFOV)         or abFOV
+	abFOVVisible  = data.abFOVVisible  ~= false
+	espEnabled    = data.espEnabled    == true
+	espNames      = data.espNames      ~= false
+	espHealthBar  = data.espHealthBar  ~= false
+	espBoxes      = data.espBoxes      == true
+	flyEnabled    = data.flyEnabled    == true
+	flySpeed      = tonumber(data.flySpeed) or flySpeed
+	if data.abKeybind then
+		local kc = Enum.KeyCode[data.abKeybind]
+		if kc then abKeybind = kc end
+	end
+	if data.abEnableKeybind then
+		local kc = Enum.KeyCode[data.abEnableKeybind]
+		if kc then abEnableKeybind = kc end
+	end
+	if data.flyKeybind then
+		local kc = Enum.KeyCode[data.flyKeybind]
+		if kc then flyKeybind = kc end
+	end
+	if data.flyEnableKeybind then
+		local kc = Enum.KeyCode[data.flyEnableKeybind]
+		if kc then flyEnableKeybind = kc end
+	end
+end
+
+local function saveConfigSoon()
+	task.delay(0.3, saveConfig)
+end
+
+local function corner(parent, rad)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, rad or 8)
+	c.Parent = parent
+end
+
+local function stroke(parent, thick, col)
+	local s = Instance.new("UIStroke")
+	s.Thickness = thick or 1.5
+	s.Color = col or C.STROKE
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+end
+
+local function frame(parent, size, pos, col, trans)
+	local f = Instance.new("Frame")
+	f.Size = size
+	f.Position = pos or UDim2.new(0,0,0,0)
+	f.BackgroundColor3 = col or C.PANEL
+	f.BackgroundTransparency = trans or 0
+	f.BorderSizePixel = 0
+	f.Parent = parent
+	return f
+end
+
+local function label(parent, txt, size, pos, tsz, align)
+	local l = Instance.new("TextLabel")
+	l.Size = size
+	l.Position = pos or UDim2.new(0,0,0,0)
+	l.BackgroundTransparency = 1
+	l.Text = txt
+	l.TextColor3 = C.TEXT
+	l.Font = Enum.Font.GothamBold
+	l.TextSize = tsz or 13
+	l.TextXAlignment = align or Enum.TextXAlignment.Left
+	l.Parent = parent
+	return l
+end
+
+local function makeButton(parent, txt, size, pos, tsz)
+	local b = Instance.new("TextButton")
+	b.Size = size
+	b.Position = pos or UDim2.new(0,0,0,0)
+	b.BackgroundColor3 = C.ACCENT
+	b.TextColor3 = C.TEXT
+	b.Font = Enum.Font.GothamMedium
+	b.TextSize = tsz or 12
+	b.Text = txt
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Parent = parent
+	corner(b, 6)
+	stroke(b, 1, C.STROKE)
+	b.MouseEnter:Connect(function() b.BackgroundColor3 = C.HOVER end)
+	b.MouseLeave:Connect(function()
+		if b.BackgroundColor3 == C.HOVER then b.BackgroundColor3 = C.ACCENT end
+	end)
+	return b
+end
+
+local function pad(parent, t, l2, r, b2)
+	local p = Instance.new("UIPadding")
+	p.PaddingTop    = UDim.new(0, t  or 0)
+	p.PaddingLeft   = UDim.new(0, l2 or 0)
+	p.PaddingRight  = UDim.new(0, r  or 0)
+	p.PaddingBottom = UDim.new(0, b2 or 0)
+	p.Parent = parent
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name           = "UltimateScript"
+ScreenGui.ResetOnSpawn   = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent         = player.PlayerGui
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size                   = UDim2.new(0, 70, 0, 30)
+toggleBtn.Position               = UDim2.new(0, 14, 0, 14)
+toggleBtn.BackgroundColor3       = C.BG
+toggleBtn.BackgroundTransparency = 0.25
+toggleBtn.TextColor3             = C.TEXT
+toggleBtn.Font                   = Enum.Font.GothamBold
+toggleBtn.TextSize               = 11
+toggleBtn.Text                   = "ON / OFF"
+toggleBtn.BorderSizePixel        = 0
+toggleBtn.AutoButtonColor        = false
+toggleBtn.Parent                 = ScreenGui
+corner(toggleBtn, 7)
+stroke(toggleBtn, 1.5, C.STROKE)
+toggleBtn.MouseEnter:Connect(function() toggleBtn.BackgroundColor3 = C.ACCENT end)
+toggleBtn.MouseLeave:Connect(function() toggleBtn.BackgroundColor3 = C.BG end)
+
+local Main = frame(ScreenGui, UDim2.new(0,580,0,370), UDim2.new(0.5,-290,0.5,-185), C.BG, BG_T)
+corner(Main, 14)
+stroke(Main, 1.5, C.STROKE)
+
+do
+	local dragging, startMouse, startPos
+	Main.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true; startMouse = inp.Position; startPos = Main.Position
+		end
+	end)
+	Main.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = inp.Position - startMouse
+			Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset+d.X, startPos.Y.Scale, startPos.Y.Offset+d.Y)
+		end
+	end)
+end
+
+local TitleBar = frame(Main, UDim2.new(1,-24,0,38), UDim2.new(0,12,0,12), C.PANEL, PNL_T)
+corner(TitleBar, 9); stroke(TitleBar, 1, C.STROKE)
+local tl = label(TitleBar, "Ultimate Femboy Script — By MartzyPanzy", UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), 14, Enum.TextXAlignment.Center)
+tl.Font = Enum.Font.GothamBold
+
+local LeftPanel = frame(Main, UDim2.new(0,148,1,-74), UDim2.new(0,12,0,60), C.PANEL, PNL_T)
+corner(LeftPanel, 10); stroke(LeftPanel, 1, C.STROKE)
+do
+	local ll = Instance.new("UIListLayout")
+	ll.SortOrder = Enum.SortOrder.LayoutOrder
+	ll.Padding   = UDim.new(0,6)
+	ll.Parent    = LeftPanel
+	pad(LeftPanel, 8, 8, 8, 8)
+end
+
+local RightPanel = frame(Main, UDim2.new(1,-178,1,-74), UDim2.new(0,170,0,60), C.PANEL, PNL_T)
+corner(RightPanel, 10); stroke(RightPanel, 1, C.STROKE)
+
+local function clearRight()
+	for _, c in RightPanel:GetChildren() do
+		if not c:IsA("UIListLayout") then c:Destroy() end
+	end
+end
+
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness    = 1.5
+fovCircle.Color        = Color3.fromRGB(255, 150, 200)
+fovCircle.Filled       = false
+fovCircle.Transparency = 1
+fovCircle.NumSides     = 64
+fovCircle.Visible      = false
+
+local function updateFOVCircle()
+	local center = Vector2.new(camera.ViewportSize.X/2, camera.ViewportSize.Y/2)
+	fovCircle.Position = center
+	fovCircle.Radius   = abFOV
+	fovCircle.Visible  = abFOVVisible
+end
+
+local function getTarget()
+	local bestPart, bestDist = nil, math.huge
+	local center = Vector2.new(camera.ViewportSize.X/2, camera.ViewportSize.Y/2)
+	for _, p in Players:GetPlayers() do
+		if p ~= player and p.Character then
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				local partName
+				if abMode == "Head" then
+					partName = "Head"
+				elseif abMode == "Body" then
+					partName = "HumanoidRootPart"
+				else
+					local opts = {"Head", "HumanoidRootPart", "UpperTorso"}
+					partName = opts[math.random(#opts)]
+				end
+				local part = p.Character:FindFirstChild(partName) or p.Character:FindFirstChild("HumanoidRootPart")
+				if part then
+					local sp, vis = camera:WorldToScreenPoint(part.Position)
+					if vis then
+						local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+						if d < abFOV and d < bestDist then
+							bestDist = d; bestPart = part
+						end
+					end
+				end
+			end
+		end
+	end
+	return bestPart
+end
+
+local function refreshABBtn()
+	if not abToggleBtn then return end
+	abToggleBtn.Text             = abEnabled and "● Enabled — Click to Disable" or "○ Disabled — Click to Enable"
+	abToggleBtn.BackgroundColor3 = abEnabled and C.ENABLED or C.DISABLED
+end
+
+local function setAimbot(state)
+	abEnabled = state
+	if abConn then abConn:Disconnect(); abConn = nil end
+	if abEnabled then
+		abConn = RunService.RenderStepped:Connect(function()
+			updateFOVCircle()
+			local tgt = getTarget()
+			if tgt then
+				local lerpSpeed = math.clamp(abSensitivity * 0.25, 0.01, 1)
+				local cf        = camera.CFrame
+				local goal      = CFrame.lookAt(cf.Position, tgt.Position)
+				camera.CFrame   = cf:Lerp(goal, lerpSpeed)
+			end
+		end)
+	else
+		fovCircle.Visible = false
+	end
+	saveConfigSoon()
+	refreshABBtn()
+end
+
+local function rebindKeybind()
+	if abKeybindConn then abKeybindConn:Disconnect(); abKeybindConn = nil end
+	abKeybindConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe then return end
+		if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == abKeybind then
+			setAimbot(not abEnabled)
+		end
+	end)
+end
+
+local function rebindABEnableKey()
+	if abEnableKbConn then abEnableKbConn:Disconnect(); abEnableKbConn = nil end
+	if abEnableKeybind == Enum.KeyCode.Unknown then return end
+	abEnableKbConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe then return end
+		if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == abEnableKeybind then
+			setAimbot(not abEnabled)
+		end
+	end)
+end
+
+local function buildWalkspeed()
+	clearRight()
+	local root = frame(RightPanel, UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), C.PANEL, 1)
+	pad(root, 16, 14, 14, 10)
+	label(root, "Walk Speed", UDim2.new(1,0,0,16), UDim2.new(0,0,0,0), 12)
+	local sub = label(root, "Enter a value then press Enable.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,18), 10)
+	sub.TextColor3 = C.SUBTEXT
+	local tb = Instance.new("TextBox")
+	tb.Size                   = UDim2.new(1,0,0,32)
+	tb.Position               = UDim2.new(0,0,0,40)
+	tb.BackgroundColor3       = C.ACCENT
+	tb.BackgroundTransparency = 0.35
+	tb.TextColor3             = C.TEXT
+	tb.PlaceholderColor3      = C.SUBTEXT
+	tb.Font                   = Enum.Font.Gotham
+	tb.TextSize               = 13
+	tb.Text                   = tostring(wsValue)
+	tb.PlaceholderText        = "Walk speed (default 16)"
+	tb.ClearTextOnFocus       = false
+	tb.BorderSizePixel        = 0
+	tb.Parent                 = root
+	corner(tb, 6); stroke(tb, 1, C.STROKE)
+	tb.FocusLost:Connect(function()
+		local n = tonumber(tb.Text)
+		if n then wsValue = math.clamp(n, 0, 1000); tb.Text = tostring(wsValue)
+		else tb.Text = tostring(wsValue) end
+		saveConfigSoon()
+	end)
+	local wsBtn = makeButton(root, "", UDim2.new(1,0,0,32), UDim2.new(0,0,0,82))
+	local function refreshWS()
+		wsBtn.Text             = wsEnabled and "● Enabled — Click to Disable" or "○ Disabled — Click to Enable"
+		wsBtn.BackgroundColor3 = wsEnabled and C.ENABLED or C.DISABLED
+	end
+	refreshWS()
+	wsBtn.MouseButton1Click:Connect(function()
+		wsEnabled = not wsEnabled
+		refreshWS()
+		saveConfigSoon()
+		if wsEnabled then
+			if wsLoop then wsLoop:Disconnect() end
+			wsLoop = RunService.Heartbeat:Connect(function()
+				local char = player.Character
+				if char then
+					local h = char:FindFirstChildOfClass("Humanoid")
+					if h then h.WalkSpeed = wsValue end
+				end
+			end)
+		else
+			if wsLoop then wsLoop:Disconnect(); wsLoop = nil end
+			local char = player.Character
+			if char then
+				local h = char:FindFirstChildOfClass("Humanoid")
+				if h then h.WalkSpeed = 16 end
+			end
+		end
+	end)
+	local note = label(root, "Speed loops every frame while enabled.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,124), 10)
+	note.TextColor3 = C.SUBTEXT
+end
+
+local function buildAimbot()
+	clearRight()
+	local root = frame(RightPanel, UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), C.PANEL, 1)
+	pad(root, 14, 14, 14, 10)
+	label(root, "Aimbot", UDim2.new(1,0,0,16), UDim2.new(0,0,0,0), 12)
+	local sub = label(root, "Locks onto nearest visible target when enabled.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,18), 10)
+	sub.TextColor3 = C.SUBTEXT
+	abToggleBtn = makeButton(root, "", UDim2.new(1,0,0,30), UDim2.new(0,0,0,38))
+	refreshABBtn()
+	abToggleBtn.MouseButton1Click:Connect(function()
+		setAimbot(not abEnabled)
+	end)
+	local kbRow = frame(root, UDim2.new(1,0,0,28), UDim2.new(0,0,0,78), C.PANEL, 1)
+	keybindLabel = label(kbRow, "Toggle Key: [ " .. abKeybind.Name .. " ]", UDim2.new(0.62,0,1,0), UDim2.new(0,0,0,0), 11)
+	keybindLabel.TextColor3 = C.SUBTEXT
+	local kbBtn = makeButton(kbRow, "Set Key", UDim2.new(0.35,0,0,26), UDim2.new(0.65,0,0,1), 11)
+	kbBtn.MouseButton1Click:Connect(function()
+		if settingBind then return end
+		settingBind = true
+		kbBtn.Text = "Press any key..."
+		kbBtn.BackgroundColor3 = Color3.fromRGB(100,100,30)
+		local conn
+		conn = UserInputService.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Keyboard then
+				abKeybind = inp.KeyCode
+				if keybindLabel then keybindLabel.Text = "Toggle Key: [ " .. abKeybind.Name .. " ]" end
+				kbBtn.Text = "Set Key"; kbBtn.BackgroundColor3 = C.ACCENT
+				settingBind = false; conn:Disconnect()
+				saveConfigSoon(); rebindKeybind()
+			end
+		end)
+	end)
+	local ekbRow = frame(root, UDim2.new(1,0,0,28), UDim2.new(0,0,0,112), C.PANEL, 1)
+	abEnableKbLabel = label(ekbRow,
+		abEnableKeybind == Enum.KeyCode.Unknown and "Enable Key: [ None ]" or "Enable Key: [ " .. abEnableKeybind.Name .. " ]",
+		UDim2.new(0.62,0,1,0), UDim2.new(0,0,0,0), 11)
+	abEnableKbLabel.TextColor3 = C.SUBTEXT
+	local ekbBtn = makeButton(ekbRow, "Set Key", UDim2.new(0.35,0,0,26), UDim2.new(0.65,0,0,1), 11)
+	ekbBtn.MouseButton1Click:Connect(function()
+		if settingEnableBind then return end
+		settingEnableBind = true
+		ekbBtn.Text = "Press any key..."
+		ekbBtn.BackgroundColor3 = Color3.fromRGB(100,100,30)
+		local conn2
+		conn2 = UserInputService.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Keyboard then
+				abEnableKeybind = inp.KeyCode
+				if abEnableKbLabel then abEnableKbLabel.Text = "Enable Key: [ " .. abEnableKeybind.Name .. " ]" end
+				ekbBtn.Text = "Set Key"; ekbBtn.BackgroundColor3 = C.ACCENT
+				settingEnableBind = false; conn2:Disconnect()
+				saveConfigSoon(); rebindABEnableKey()
+			end
+		end)
+	end)
+	label(root, "Sensitivity", UDim2.new(0.7,0,0,14), UDim2.new(0,0,0,150), 11)
+	local sensValLbl = label(root, string.format("%.2f", abSensitivity), UDim2.new(0.28,0,0,14), UDim2.new(0.72,0,0,150), 11, Enum.TextXAlignment.Right)
+	sensValLbl.TextColor3 = C.SUBTEXT
+	local track = frame(root, UDim2.new(1,0,0,8), UDim2.new(0,0,0,168), C.ACCENT, 0.3)
+	corner(track, 4); stroke(track, 1, C.STROKE)
+	local fill = frame(track, UDim2.new(abSensitivity,0,1,0), UDim2.new(0,0,0,0), C.SLIDER, 0)
+	corner(fill, 4)
+	local knob = frame(track, UDim2.new(0,14,0,14), UDim2.new(abSensitivity,-7,0.5,-7), C.KNOB, 0)
+	corner(knob, 7); stroke(knob, 1, C.STROKE)
+	local function updateSlider(relX)
+		relX = math.clamp(relX, 0, 1)
+		abSensitivity  = relX
+		fill.Size      = UDim2.new(relX, 0, 1, 0)
+		knob.Position  = UDim2.new(relX, -7, 0.5, -7)
+		sensValLbl.Text = string.format("%.2f", relX)
+		saveConfigSoon()
+	end
+	local sliding = false
+	local function onSlide(inp)
+		updateSlider((inp.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X)
+	end
+	track.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then sliding = true; onSlide(inp) end
+	end)
+	knob.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then sliding = true end
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then sliding = false end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if sliding and inp.UserInputType == Enum.UserInputType.MouseMovement then onSlide(inp) end
+	end)
+	label(root, "Aim Mode", UDim2.new(1,0,0,14), UDim2.new(0,0,0,186), 11)
+	local modes = {"Randomized", "Head", "Body"}
+	modeButtons = {}
+	local btnW = 1 / #modes
+	local gap  = 3
+	for i, m in ipairs(modes) do
+		local mb = makeButton(root, m, UDim2.new(btnW,-gap,0,26), UDim2.new(btnW*(i-1), i==1 and 0 or gap, 0, 204), 11)
+		mb.BackgroundColor3 = (m == abMode) and C.SELECTED or C.ACCENT
+		modeButtons[m] = mb
+		mb.MouseButton1Click:Connect(function()
+			abMode = m
+			for name, b in pairs(modeButtons) do
+				b.BackgroundColor3 = (name == abMode) and C.SELECTED or C.ACCENT
+			end
+			saveConfigSoon()
+		end)
+	end
+	label(root, "FOV Radius", UDim2.new(0.7,0,0,14), UDim2.new(0,0,0,240), 11)
+	local fovValLbl = label(root, tostring(math.floor(abFOV)), UDim2.new(0.28,0,0,14), UDim2.new(0.72,0,0,240), 11, Enum.TextXAlignment.Right)
+	fovValLbl.TextColor3 = C.SUBTEXT
+	local fovTrack = frame(root, UDim2.new(1,0,0,8), UDim2.new(0,0,0,258), C.ACCENT, 0.3)
+	corner(fovTrack, 4); stroke(fovTrack, 1, C.STROKE)
+	local fovFill = frame(fovTrack, UDim2.new(abFOV/500,0,1,0), UDim2.new(0,0,0,0), C.SLIDER, 0)
+	corner(fovFill, 4)
+	local fovKnob = frame(fovTrack, UDim2.new(0,14,0,14), UDim2.new(abFOV/500,-7,0.5,-7), C.KNOB, 0)
+	corner(fovKnob, 7); stroke(fovKnob, 1, C.STROKE)
+	local function updateFOVSlider(relX)
+		relX = math.clamp(relX, 0, 1)
+		abFOV = math.floor(relX * 500)
+		fovFill.Size     = UDim2.new(relX, 0, 1, 0)
+		fovKnob.Position = UDim2.new(relX, -7, 0.5, -7)
+		fovValLbl.Text   = tostring(abFOV)
+		saveConfigSoon()
+	end
+	local fovSliding = false
+	local function onFOVSlide(inp)
+		updateFOVSlider((inp.Position.X - fovTrack.AbsolutePosition.X) / fovTrack.AbsoluteSize.X)
+	end
+	fovTrack.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then fovSliding = true; onFOVSlide(inp) end
+	end)
+	fovKnob.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then fovSliding = true end
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then fovSliding = false end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if fovSliding and inp.UserInputType == Enum.UserInputType.MouseMovement then onFOVSlide(inp) end
+	end)
+	local fovVisRow = frame(root, UDim2.new(1,0,0,26), UDim2.new(0,0,0,276), C.PANEL, 1)
+	local fovVisLbl = label(fovVisRow, "Show FOV Circle", UDim2.new(0.65,0,1,0), UDim2.new(0,2,0,0), 11)
+	fovVisLbl.TextColor3 = C.SUBTEXT
+	local fovVisBtn = makeButton(fovVisRow, abFOVVisible and "ON" or "OFF", UDim2.new(0.30,0,0,22), UDim2.new(0.69,0,0.5,-11), 11)
+	fovVisBtn.BackgroundColor3 = abFOVVisible and C.ENABLED or C.ACCENT
+	fovVisBtn.MouseButton1Click:Connect(function()
+		abFOVVisible = not abFOVVisible
+		fovVisBtn.Text             = abFOVVisible and "ON" or "OFF"
+		fovVisBtn.BackgroundColor3 = abFOVVisible and C.ENABLED or C.ACCENT
+		if not abFOVVisible then fovCircle.Visible = false end
+		saveConfigSoon()
+	end)
+end
+
+local function getCharacterCorners(char)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+	local cf = hrp.CFrame
+	local w, h, d = 2.2, 5.5, 1.2
+	return {
+		cf * Vector3.new(-w/2,  h/2, -d/2),
+		cf * Vector3.new( w/2,  h/2, -d/2),
+		cf * Vector3.new( w/2,  h/2,  d/2),
+		cf * Vector3.new(-w/2,  h/2,  d/2),
+		cf * Vector3.new(-w/2, -h/2, -d/2),
+		cf * Vector3.new( w/2, -h/2, -d/2),
+		cf * Vector3.new( w/2, -h/2,  d/2),
+		cf * Vector3.new(-w/2, -h/2,  d/2),
+	}
+end
+
+local function getScreenBox(char)
+	local corners = getCharacterCorners(char)
+	if not corners then return nil end
+	local minX, minY = math.huge, math.huge
+	local maxX, maxY = -math.huge, -math.huge
+	for _, wPos in ipairs(corners) do
+		local sp, vis = camera:WorldToViewportPoint(wPos)
+		if not vis then return nil end
+		if sp.X < minX then minX = sp.X end
+		if sp.Y < minY then minY = sp.Y end
+		if sp.X > maxX then maxX = sp.X end
+		if sp.Y > maxY then maxY = sp.Y end
+	end
+	return minX, minY, maxX, maxY
+end
+
+local function makeDrawingLines(count)
+	local lines = {}
+	for i = 1, count do
+		local l = Drawing.new("Line")
+		l.Thickness = 1.5
+		l.Color     = Color3.fromRGB(255, 100, 180)
+		l.Visible   = false
+		l.ZIndex    = 5
+		lines[i] = l
+	end
+	return lines
+end
+
+local function removeESPForPlayer(p)
+	if espObjects[p] then
+		local obj = espObjects[p]
+		if obj.billboard and obj.billboard.Parent then obj.billboard:Destroy() end
+		if obj.lines then
+			for _, l in ipairs(obj.lines) do l:Remove() end
+		end
+		espObjects[p] = nil
+	end
+end
+
+local function createESPForPlayer(p)
+	if not p.Character then return end
+	removeESPForPlayer(p)
+	local char = p.Character
+	local hrp  = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+	local obj = {}
+	if espBoxes then
+		obj.lines = makeDrawingLines(4)
+	end
+	if espNames or espHealthBar then
+		local bb = Instance.new("BillboardGui")
+		bb.Size        = UDim2.new(0, 120, 0, espHealthBar and 40 or 20)
+		bb.StudsOffset = Vector3.new(0, 3.5, 0)
+		bb.AlwaysOnTop = true
+		bb.MaxDistance = 500
+		bb.Adornee     = hrp
+		bb.Parent      = workspace
+		if espNames then
+			local nl = Instance.new("TextLabel")
+			nl.Size                   = UDim2.new(1,0,0,18)
+			nl.Position               = UDim2.new(0,0,0,0)
+			nl.BackgroundTransparency = 1
+			nl.Text                   = p.DisplayName
+			nl.TextColor3             = Color3.fromRGB(255,255,255)
+			nl.TextStrokeColor3       = Color3.fromRGB(0,0,0)
+			nl.TextStrokeTransparency = 0.4
+			nl.Font                   = Enum.Font.GothamBold
+			nl.TextSize               = 13
+			nl.TextXAlignment         = Enum.TextXAlignment.Center
+			nl.Parent                 = bb
+		end
+		if espHealthBar then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local barBG = Instance.new("Frame")
+			barBG.Size             = UDim2.new(1,0,0,6)
+			barBG.Position         = UDim2.new(0,0,0, espNames and 22 or 4)
+			barBG.BackgroundColor3 = Color3.fromRGB(40,40,40)
+			barBG.BorderSizePixel  = 0
+			barBG.Parent           = bb
+			Instance.new("UICorner", barBG).CornerRadius = UDim.new(1,0)
+			local pct = hum and (hum.Health / math.max(hum.MaxHealth, 1)) or 1
+			local barFill = Instance.new("Frame")
+			barFill.Size             = UDim2.new(pct,0,1,0)
+			barFill.BackgroundColor3 = Color3.fromRGB(50,200,80)
+			barFill.BorderSizePixel  = 0
+			barFill.Parent           = barBG
+			Instance.new("UICorner", barFill).CornerRadius = UDim.new(1,0)
+			obj.barFill = barFill
+			obj.hum     = hum
+		end
+		obj.billboard = bb
+	end
+	espObjects[p] = obj
+end
+
+local function updateESP()
+	local toRemove = {}
+	for p, obj in pairs(espObjects) do
+		local char = p.Character
+		if not char or not char:FindFirstChild("HumanoidRootPart") then
+			table.insert(toRemove, p)
+		else
+			if obj.barFill and obj.hum then
+				local pct = math.clamp(obj.hum.Health / math.max(obj.hum.MaxHealth, 1), 0, 1)
+				obj.barFill.Size             = UDim2.new(pct, 0, 1, 0)
+				obj.barFill.BackgroundColor3 = pct > 0.5 and Color3.fromRGB(50,200,80) or Color3.fromRGB(200,50,50)
+			end
+			if obj.lines then
+				local minX, minY, maxX, maxY = getScreenBox(char)
+				if minX then
+					local tl = Vector2.new(minX, minY)
+					local tr = Vector2.new(maxX, minY)
+					local bl = Vector2.new(minX, maxY)
+					local br = Vector2.new(maxX, maxY)
+					obj.lines[1].From = tl; obj.lines[1].To = tr; obj.lines[1].Visible = true
+					obj.lines[2].From = bl; obj.lines[2].To = br; obj.lines[2].Visible = true
+					obj.lines[3].From = tl; obj.lines[3].To = bl; obj.lines[3].Visible = true
+					obj.lines[4].From = tr; obj.lines[4].To = br; obj.lines[4].Visible = true
+				else
+					for _, l in ipairs(obj.lines) do l.Visible = false end
+				end
+			end
+		end
+	end
+	for _, p in ipairs(toRemove) do
+		removeESPForPlayer(p)
+	end
+end
+
+local function clearAllESP()
+	for p in pairs(espObjects) do removeESPForPlayer(p) end
+	espObjects = {}
+	if espConn then espConn:Disconnect(); espConn = nil end
+end
+
+local function startESP()
+	for _, p in Players:GetPlayers() do
+		if p ~= player then createESPForPlayer(p) end
+	end
+	Players.PlayerAdded:Connect(function(p)
+		p.CharacterAdded:Connect(function()
+			task.wait(0.5)
+			if espEnabled then createESPForPlayer(p) end
+		end)
+	end)
+	Players.PlayerRemoving:Connect(function(p)
+		removeESPForPlayer(p)
+	end)
+	for _, p in Players:GetPlayers() do
+		if p ~= player then
+			p.CharacterAdded:Connect(function()
+				task.wait(0.5)
+				if espEnabled then createESPForPlayer(p) end
+			end)
+		end
+	end
+	espConn = RunService.Heartbeat:Connect(updateESP)
+end
+
+local function refreshESPBtn()
+	if not espToggleBtn then return end
+	espToggleBtn.Text             = espEnabled and "● Enabled — Click to Disable" or "○ Disabled — Click to Enable"
+	espToggleBtn.BackgroundColor3 = espEnabled and C.ENABLED or C.DISABLED
+end
+
+local function setESP(state)
+	espEnabled = state
+	if espEnabled then startESP() else clearAllESP() end
+	saveConfigSoon()
+	refreshESPBtn()
+end
+
+local function buildESP()
+	clearRight()
+	local root = frame(RightPanel, UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), C.PANEL, 1)
+	pad(root, 14, 14, 14, 10)
+	label(root, "ESP", UDim2.new(1,0,0,16), UDim2.new(0,0,0,0), 12)
+	local sub = label(root, "Renders info above all players in the server.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,18), 10)
+	sub.TextColor3 = C.SUBTEXT
+	espToggleBtn = makeButton(root, "", UDim2.new(1,0,0,30), UDim2.new(0,0,0,38))
+	refreshESPBtn()
+	espToggleBtn.MouseButton1Click:Connect(function()
+		setESP(not espEnabled)
+	end)
+	label(root, "Features", UDim2.new(1,0,0,14), UDim2.new(0,0,0,80), 11)
+	local feats = {
+		{lbl = "Names",      get = function() return espNames      end, set = function(v) espNames      = v end},
+		{lbl = "Health Bar", get = function() return espHealthBar  end, set = function(v) espHealthBar  = v end},
+		{lbl = "Boxes",      get = function() return espBoxes      end, set = function(v) espBoxes      = v end},
+	}
+	local yOff = 98
+	for _, feat in ipairs(feats) do
+		local row = frame(root, UDim2.new(1,0,0,26), UDim2.new(0,0,0,yOff), C.PANEL, 1)
+		local fl = label(row, feat.lbl, UDim2.new(0.65,0,1,0), UDim2.new(0,2,0,0), 11)
+		fl.TextColor3 = C.SUBTEXT
+		local tb2 = makeButton(row, feat.get() and "ON" or "OFF", UDim2.new(0.30,0,0,22), UDim2.new(0.69,0,0.5,-11), 11)
+		tb2.BackgroundColor3 = feat.get() and C.ENABLED or C.ACCENT
+		tb2.MouseButton1Click:Connect(function()
+			local v = not feat.get()
+			feat.set(v)
+			tb2.Text             = v and "ON" or "OFF"
+			tb2.BackgroundColor3 = v and C.ENABLED or C.ACCENT
+			saveConfigSoon()
+			if espEnabled then clearAllESP(); startESP() end
+		end)
+		yOff = yOff + 30
+	end
+	local note = label(root, "Changes apply instantly while ESP is enabled.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,yOff+4), 10)
+	note.TextColor3 = C.SUBTEXT
+end
+
+local function buildScripts()
+	clearRight()
+	local root = frame(RightPanel, UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), C.PANEL, 1)
+	pad(root, 14, 14, 14, 10)
+	label(root, "Scripts", UDim2.new(1,0,0,16), UDim2.new(0,0,0,0), 12)
+	local sub = label(root, "Click a script to execute it.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,18), 10)
+	sub.TextColor3 = C.SUBTEXT
+	local scripts = {
+		{
+			name = "Infinite Yield",
+			desc = "Universal admin commands",
+			fn   = function()
+				loadstring(game:HttpGet("https://rawscripts.net/raw/Universal-Script-Infinite-Yield-v64-90090"))()
+			end,
+		},
+	}
+	local yOff = 42
+	for _, s in ipairs(scripts) do
+		local btn = makeButton(root, s.name, UDim2.new(1,0,0,34), UDim2.new(0,0,0,yOff), 12)
+		btn.TextXAlignment = Enum.TextXAlignment.Left
+		local bar = frame(btn, UDim2.new(0,3,1,-10), UDim2.new(0,6,0,5), Color3.fromRGB(220,80,160), 0)
+		corner(bar, 2)
+		local inner = Instance.new("UIPadding")
+		inner.PaddingLeft = UDim.new(0, 18)
+		inner.Parent = btn
+		local dl = label(btn, s.desc, UDim2.new(1,-18,0,12), UDim2.new(0,18,1,-14), 9)
+		dl.TextColor3 = C.SUBTEXT
+		dl.Font = Enum.Font.Gotham
+		btn.MouseButton1Click:Connect(function()
+			local orig = btn.BackgroundColor3
+			btn.Text = "Executing..."
+			btn.BackgroundColor3 = Color3.fromRGB(60,80,160)
+			task.spawn(function()
+				local ok, err = pcall(s.fn)
+				if ok then
+					btn.Text = "Executed"
+					btn.BackgroundColor3 = C.ENABLED
+				else
+					btn.Text = "Failed"
+					btn.BackgroundColor3 = C.DISABLED
+					warn("[UltimateScript] Script error: " .. tostring(err))
+				end
+				task.wait(2)
+				btn.Text = s.name
+				btn.BackgroundColor3 = orig
+			end)
+		end)
+		yOff = yOff + 42
+	end
+end
+
+local function refreshFlyBtn()
+	if not flyToggleBtn then return end
+	flyToggleBtn.Text             = flyEnabled and "● Enabled — Click to Disable" or "○ Disabled — Click to Enable"
+	flyToggleBtn.BackgroundColor3 = flyEnabled and C.ENABLED or C.DISABLED
+end
+
+local function setFly(state)
+	flyEnabled = state
+	local char = player.Character
+	if not char then refreshFlyBtn(); return end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if flyEnabled then
+		if hum then hum.PlatformStand = true end
+		if flyConn then flyConn:Disconnect() end
+		local bodyVel = Instance.new("BodyVelocity")
+		bodyVel.MaxForce = Vector3.new(1e5,1e5,1e5)
+		bodyVel.Velocity = Vector3.zero
+		bodyVel.Parent   = hrp
+		local bodyGyro = Instance.new("BodyGyro")
+		bodyGyro.MaxTorque = Vector3.new(1e5,1e5,1e5)
+		bodyGyro.D         = 50
+		bodyGyro.Parent    = hrp
+		flyConn = RunService.RenderStepped:Connect(function()
+			if not flyEnabled then return end
+			local cf  = camera.CFrame
+			local vel = Vector3.zero
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then vel = vel + cf.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then vel = vel - cf.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then vel = vel - cf.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then vel = vel + cf.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then vel = vel + Vector3.new(0,1,0) end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then vel = vel - Vector3.new(0,1,0) end
+			if vel.Magnitude > 0 then
+				bodyVel.Velocity = vel.Unit * flySpeed
+			else
+				bodyVel.Velocity = Vector3.zero
+			end
+			bodyGyro.CFrame = cf
+		end)
+	else
+		if flyConn then flyConn:Disconnect(); flyConn = nil end
+		if hum then hum.PlatformStand = false end
+		if hrp then
+			local bv = hrp:FindFirstChildOfClass("BodyVelocity")
+			local bg = hrp:FindFirstChildOfClass("BodyGyro")
+			if bv then bv:Destroy() end
+			if bg then bg:Destroy() end
+		end
+	end
+	saveConfigSoon()
+	refreshFlyBtn()
+end
+
+local function rebindFlyKey()
+	if flyKeybindConn then flyKeybindConn:Disconnect(); flyKeybindConn = nil end
+	flyKeybindConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe then return end
+		if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == flyKeybind then
+			setFly(not flyEnabled)
+		end
+	end)
+end
+
+local function rebindFlyEnableKey()
+	if flyEnableKbConn then flyEnableKbConn:Disconnect(); flyEnableKbConn = nil end
+	if flyEnableKeybind == Enum.KeyCode.Unknown then return end
+	flyEnableKbConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe then return end
+		if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == flyEnableKeybind then
+			setFly(not flyEnabled)
+		end
+	end)
+end
+
+local function buildFly()
+	clearRight()
+	local root = frame(RightPanel, UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), C.PANEL, 1)
+	pad(root, 14, 14, 14, 10)
+	label(root, "Fly", UDim2.new(1,0,0,16), UDim2.new(0,0,0,0), 12)
+	local sub = label(root, "Use WASD + Space / LCtrl to fly.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,18), 10)
+	sub.TextColor3 = C.SUBTEXT
+	flyToggleBtn = makeButton(root, "", UDim2.new(1,0,0,30), UDim2.new(0,0,0,38))
+	refreshFlyBtn()
+	flyToggleBtn.MouseButton1Click:Connect(function()
+		setFly(not flyEnabled)
+	end)
+	local kb1Row = frame(root, UDim2.new(1,0,0,28), UDim2.new(0,0,0,78), C.PANEL, 1)
+	flyKbLabel = label(kb1Row, "Toggle Key: [ " .. flyKeybind.Name .. " ]", UDim2.new(0.62,0,1,0), UDim2.new(0,0,0,0), 11)
+	flyKbLabel.TextColor3 = C.SUBTEXT
+	local kb1Btn = makeButton(kb1Row, "Set Key", UDim2.new(0.35,0,0,26), UDim2.new(0.65,0,0,1), 11)
+	kb1Btn.MouseButton1Click:Connect(function()
+		if settingFlyBind then return end
+		settingFlyBind = true
+		kb1Btn.Text = "Press any key..."
+		kb1Btn.BackgroundColor3 = Color3.fromRGB(100,100,30)
+		local c1
+		c1 = UserInputService.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Keyboard then
+				flyKeybind = inp.KeyCode
+				if flyKbLabel then flyKbLabel.Text = "Toggle Key: [ " .. flyKeybind.Name .. " ]" end
+				kb1Btn.Text = "Set Key"; kb1Btn.BackgroundColor3 = C.ACCENT
+				settingFlyBind = false; c1:Disconnect()
+				saveConfigSoon(); rebindFlyKey()
+			end
+		end)
+	end)
+	local kb2Row = frame(root, UDim2.new(1,0,0,28), UDim2.new(0,0,0,112), C.PANEL, 1)
+	flyEnableKbLabel = label(kb2Row,
+		flyEnableKeybind == Enum.KeyCode.Unknown and "Enable Key: [ None ]" or "Enable Key: [ " .. flyEnableKeybind.Name .. " ]",
+		UDim2.new(0.62,0,1,0), UDim2.new(0,0,0,0), 11)
+	flyEnableKbLabel.TextColor3 = C.SUBTEXT
+	local kb2Btn = makeButton(kb2Row, "Set Key", UDim2.new(0.35,0,0,26), UDim2.new(0.65,0,0,1), 11)
+	kb2Btn.MouseButton1Click:Connect(function()
+		if settingFlyEnableBind then return end
+		settingFlyEnableBind = true
+		kb2Btn.Text = "Press any key..."
+		kb2Btn.BackgroundColor3 = Color3.fromRGB(100,100,30)
+		local c2
+		c2 = UserInputService.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Keyboard then
+				flyEnableKeybind = inp.KeyCode
+				if flyEnableKbLabel then flyEnableKbLabel.Text = "Enable Key: [ " .. flyEnableKeybind.Name .. " ]" end
+				kb2Btn.Text = "Set Key"; kb2Btn.BackgroundColor3 = C.ACCENT
+				settingFlyEnableBind = false; c2:Disconnect()
+				saveConfigSoon(); rebindFlyEnableKey()
+			end
+		end)
+	end)
+	label(root, "Fly Speed", UDim2.new(0.7,0,0,14), UDim2.new(0,0,0,150), 11)
+	local spValLbl = label(root, tostring(flySpeed), UDim2.new(0.28,0,0,14), UDim2.new(0.72,0,0,150), 11, Enum.TextXAlignment.Right)
+	spValLbl.TextColor3 = C.SUBTEXT
+	local spTrack = frame(root, UDim2.new(1,0,0,8), UDim2.new(0,0,0,168), C.ACCENT, 0.3)
+	corner(spTrack, 4); stroke(spTrack, 1, C.STROKE)
+	local spFill = frame(spTrack, UDim2.new(flySpeed/200,0,1,0), UDim2.new(0,0,0,0), C.SLIDER, 0)
+	corner(spFill, 4)
+	local spKnob = frame(spTrack, UDim2.new(0,14,0,14), UDim2.new(flySpeed/200,-7,0.5,-7), C.KNOB, 0)
+	corner(spKnob, 7); stroke(spKnob, 1, C.STROKE)
+	local function updateSpeedSlider(relX)
+		relX     = math.clamp(relX, 0, 1)
+		flySpeed = math.floor(relX * 200)
+		spFill.Size     = UDim2.new(relX, 0, 1, 0)
+		spKnob.Position = UDim2.new(relX, -7, 0.5, -7)
+		spValLbl.Text   = tostring(flySpeed)
+		saveConfigSoon()
+	end
+	local spSliding = false
+	local function onSpSlide(inp)
+		updateSpeedSlider((inp.Position.X - spTrack.AbsolutePosition.X) / spTrack.AbsoluteSize.X)
+	end
+	spTrack.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then spSliding = true; onSpSlide(inp) end
+	end)
+	spKnob.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then spSliding = true end
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then spSliding = false end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if spSliding and inp.UserInputType == Enum.UserInputType.MouseMovement then onSpSlide(inp) end
+	end)
+	local note = label(root, "Re-enable fly after respawning.", UDim2.new(1,0,0,14), UDim2.new(0,0,0,186), 10)
+	note.TextColor3 = C.SUBTEXT
+end
+
+local catDefs = {
+	{name = "Walkspeed", fn = buildWalkspeed},
+	{name = "Aimbot",    fn = buildAimbot},
+	{name = "ESP",       fn = buildESP},
+	{name = "Scripts",   fn = buildScripts},
+	{name = "Fly",       fn = buildFly},
+}
+local catBtns = {}
+
+for i, cat in ipairs(catDefs) do
+	local cb = Instance.new("TextButton")
+	cb.Size             = UDim2.new(1,0,0,34)
+	cb.BackgroundColor3 = (cat.name == activeCategory) and C.SELECTED or C.ACCENT
+	cb.TextColor3       = C.TEXT
+	cb.Font             = Enum.Font.GothamMedium
+	cb.TextSize         = 12
+	cb.Text             = cat.name
+	cb.BorderSizePixel  = 0
+	cb.AutoButtonColor  = false
+	cb.LayoutOrder      = i
+	cb.Parent           = LeftPanel
+	corner(cb, 7); stroke(cb, 1, C.STROKE)
+	cb.MouseEnter:Connect(function()
+		if activeCategory ~= cat.name then cb.BackgroundColor3 = C.HOVER end
+	end)
+	cb.MouseLeave:Connect(function()
+		if activeCategory ~= cat.name then cb.BackgroundColor3 = C.ACCENT end
+	end)
+	cb.MouseButton1Click:Connect(function()
+		activeCategory = cat.name
+		for _, entry in catBtns do
+			entry.btn.BackgroundColor3 = (entry.name == activeCategory) and C.SELECTED or C.ACCENT
+		end
+		cat.fn()
+	end)
+	table.insert(catBtns, {btn = cb, name = cat.name})
+end
+
+toggleBtn.MouseButton1Click:Connect(function()
+	guiOpen = not guiOpen
+	Main.Visible = guiOpen
+	toggleBtn.BackgroundColor3 = guiOpen and C.BG or C.DISABLED
+end)
+
+player.CharacterAdded:Connect(function(char)
+	if wsEnabled and not wsLoop then
+		wsLoop = RunService.Heartbeat:Connect(function()
+			local h = char:FindFirstChildOfClass("Humanoid")
+			if h then h.WalkSpeed = wsValue end
+		end)
+	end
+	if flyEnabled then
+		if flyConn then flyConn:Disconnect(); flyConn = nil end
+		flyEnabled = false
+		refreshFlyBtn()
+	end
+end)
+
+loadConfig()
+buildWalkspeed()
+rebindKeybind()
+rebindABEnableKey()
+rebindFlyKey()
+rebindFlyEnableKey()
+
+if wsEnabled then
+	wsLoop = RunService.Heartbeat:Connect(function()
+		local char = player.Character
+		if char then
+			local h = char:FindFirstChildOfClass("Humanoid")
+			if h then h.WalkSpeed = wsValue end
+		end
+	end)
+end
+if abEnabled then setAimbot(true) end
+if espEnabled then startESP() end
+if flyEnabled then setFly(true) end
