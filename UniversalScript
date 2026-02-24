@@ -24,7 +24,17 @@ local BG_T  = 0.20
 local PNL_T = 0.12
 
 local guiOpen        = true
-local activeCategory = "Walkspeed"
+local activeCategory = "Home"
+local guiKeybind         = Enum.KeyCode.RightShift
+local guiKeybindConn     = nil
+local settingGuiBind     = false
+local guiKbLabel         = nil
+
+local mouseUnlocked      = false
+local mouseKeybind       = Enum.KeyCode.U
+local mouseKeybindConn   = nil
+local settingMouseBind   = false
+local mouseKbLabel       = nil
 
 local wsEnabled = false
 local wsValue   = 16
@@ -37,6 +47,8 @@ local abSensitivity     = 0.5
 local abMode            = "Body"
 local abFOV             = 120
 local abFOVVisible      = true
+local abWallCheck       = true
+local abPriority        = "Cursor"
 local abConn            = nil
 local abKeybindConn     = nil
 local abEnableKbConn    = nil
@@ -46,6 +58,7 @@ local abToggleBtn       = nil
 local keybindLabel      = nil
 local abEnableKbLabel   = nil
 local modeButtons       = {}
+local priorityButtons   = {}
 
 local espEnabled   = false
 local espBoxes     = false
@@ -73,6 +86,8 @@ local CONFIG_FILE = "UltimateScript_config.json"
 local function saveConfig()
 	local ok, err = pcall(function()
 		writefile(CONFIG_FILE, HttpService:JSONEncode({
+			guiKeybind       = guiKeybind.Name,
+			mouseKeybind     = mouseKeybind.Name,
 			wsValue          = wsValue,
 			wsEnabled        = wsEnabled,
 			abEnabled        = abEnabled,
@@ -82,6 +97,8 @@ local function saveConfig()
 			abMode           = abMode,
 			abFOV            = abFOV,
 			abFOVVisible     = abFOVVisible,
+			abWallCheck      = abWallCheck,
+			abPriority       = abPriority,
 			espEnabled       = espEnabled,
 			espNames         = espNames,
 			espHealthBar     = espHealthBar,
@@ -101,6 +118,14 @@ local function loadConfig()
 		return HttpService:JSONDecode(readfile(CONFIG_FILE))
 	end)
 	if not ok or not data then return end
+	if data.guiKeybind then
+		local kc = Enum.KeyCode[data.guiKeybind]
+		if kc then guiKeybind = kc end
+	end
+	if data.mouseKeybind then
+		local kc = Enum.KeyCode[data.mouseKeybind]
+		if kc then mouseKeybind = kc end
+	end
 	wsValue       = tonumber(data.wsValue)       or wsValue
 	wsEnabled     = data.wsEnabled     == true
 	abEnabled     = data.abEnabled     == true
@@ -108,6 +133,8 @@ local function loadConfig()
 	abMode        = data.abMode        or abMode
 	abFOV         = tonumber(data.abFOV)         or abFOV
 	abFOVVisible  = data.abFOVVisible  ~= false
+	abWallCheck   = data.abWallCheck   ~= false
+	abPriority    = data.abPriority    or abPriority
 	espEnabled    = data.espEnabled    == true
 	espNames      = data.espNames      ~= false
 	espHealthBar  = data.espHealthBar  ~= false
@@ -229,7 +256,7 @@ stroke(toggleBtn, 1.5, C.STROKE)
 toggleBtn.MouseEnter:Connect(function() toggleBtn.BackgroundColor3 = C.ACCENT end)
 toggleBtn.MouseLeave:Connect(function() toggleBtn.BackgroundColor3 = C.BG end)
 
-local Main = frame(ScreenGui, UDim2.new(0,580,0,370), UDim2.new(0.5,-290,0.5,-185), C.BG, BG_T)
+local Main = frame(ScreenGui, UDim2.new(0,580,0,500), UDim2.new(0.5,-290,0.5,-250), C.BG, BG_T)
 corner(Main, 14)
 stroke(Main, 1.5, C.STROKE)
 
@@ -253,7 +280,7 @@ end
 
 local TitleBar = frame(Main, UDim2.new(1,-24,0,38), UDim2.new(0,12,0,12), C.PANEL, PNL_T)
 corner(TitleBar, 9); stroke(TitleBar, 1, C.STROKE)
-local tl = label(TitleBar, "Ultimate Femboy Script — By MartzyPanzy", UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), 14, Enum.TextXAlignment.Center)
+local tl = label(TitleBar, "Ultimate Femboy Script — By MartzyPanzy :3", UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), 14, Enum.TextXAlignment.Center)
 tl.Font = Enum.Font.GothamBold
 
 local LeftPanel = frame(Main, UDim2.new(0,148,1,-74), UDim2.new(0,12,0,60), C.PANEL, PNL_T)
@@ -267,11 +294,15 @@ do
 end
 
 local RightPanel = frame(Main, UDim2.new(1,-178,1,-74), UDim2.new(0,170,0,60), C.PANEL, PNL_T)
-corner(RightPanel, 10); stroke(RightPanel, 1, C.STROKE)
+corner(RightPanel, 10)
+stroke(RightPanel, 1, C.STROKE)
+RightPanel.ClipsDescendants = true
 
 local function clearRight()
 	for _, c in RightPanel:GetChildren() do
-		if not c:IsA("UIListLayout") then c:Destroy() end
+		if not c:IsA("UICorner") and not c:IsA("UIStroke") then
+			c:Destroy()
+		end
 	end
 end
 
@@ -293,6 +324,8 @@ end
 local function getTarget()
 	local bestPart, bestDist = nil, math.huge
 	local center = Vector2.new(camera.ViewportSize.X/2, camera.ViewportSize.Y/2)
+	local camPos = camera.CFrame.Position
+
 	for _, p in Players:GetPlayers() do
 		if p ~= player and p.Character then
 			local hum = p.Character:FindFirstChildOfClass("Humanoid")
@@ -310,9 +343,23 @@ local function getTarget()
 				if part then
 					local sp, vis = camera:WorldToScreenPoint(part.Position)
 					if vis then
-						local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-						if d < abFOV and d < bestDist then
-							bestDist = d; bestPart = part
+						local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+						if screenDist < abFOV then
+							if abWallCheck then
+								local ray = workspace:Raycast(camPos, (part.Position - camPos), RaycastParams.new())
+								if ray and not ray.Instance:IsDescendantOf(p.Character) then
+									continue
+								end
+							end
+							local metric
+							if abPriority == "Distance" then
+								metric = (part.Position - camPos).Magnitude
+							else
+								metric = screenDist
+							end
+							if metric < bestDist then
+								bestDist = metric; bestPart = part
+							end
 						end
 					end
 				end
@@ -579,6 +626,36 @@ local function buildAimbot()
 		if not abFOVVisible then fovCircle.Visible = false end
 		saveConfigSoon()
 	end)
+
+	local wallRow = frame(root, UDim2.new(1,0,0,26), UDim2.new(0,0,0,310), C.PANEL, 1)
+	local wallLbl = label(wallRow, "Wall Check", UDim2.new(0.65,0,1,0), UDim2.new(0,2,0,0), 11)
+	wallLbl.TextColor3 = C.SUBTEXT
+	local wallBtn = makeButton(wallRow, abWallCheck and "ON" or "OFF", UDim2.new(0.30,0,0,22), UDim2.new(0.69,0,0.5,-11), 11)
+	wallBtn.BackgroundColor3 = abWallCheck and C.ENABLED or C.ACCENT
+	wallBtn.MouseButton1Click:Connect(function()
+		abWallCheck = not abWallCheck
+		wallBtn.Text             = abWallCheck and "ON" or "OFF"
+		wallBtn.BackgroundColor3 = abWallCheck and C.ENABLED or C.ACCENT
+		saveConfigSoon()
+	end)
+
+	label(root, "Priority", UDim2.new(1,0,0,14), UDim2.new(0,0,0,344), 11)
+	local priorities = {"Cursor", "Distance"}
+	priorityButtons = {}
+	local priW = 1 / #priorities
+	local priGap = 3
+	for i, pr in ipairs(priorities) do
+		local pb = makeButton(root, pr, UDim2.new(priW,-priGap,0,26), UDim2.new(priW*(i-1), i==1 and 0 or priGap, 0, 360), 11)
+		pb.BackgroundColor3 = (pr == abPriority) and C.SELECTED or C.ACCENT
+		priorityButtons[pr] = pb
+		pb.MouseButton1Click:Connect(function()
+			abPriority = pr
+			for name, b in pairs(priorityButtons) do
+				b.BackgroundColor3 = (name == abPriority) and C.SELECTED or C.ACCENT
+			end
+			saveConfigSoon()
+		end)
+	end
 end
 
 local function getCharacterCorners(char)
@@ -1027,7 +1104,148 @@ local function buildFly()
 	note.TextColor3 = C.SUBTEXT
 end
 
+local function notify(msg, duration)
+	duration = duration or 2.5
+	local notif = Instance.new("ScreenGui")
+	notif.Name           = "USNotif"
+	notif.ResetOnSpawn   = false
+	notif.IgnoreGuiInset = true
+	notif.Parent         = player.PlayerGui
+
+	local box = frame(notif, UDim2.new(0,220,0,38), UDim2.new(1,-234,1,-54), C.PANEL, 0)
+	corner(box, 8)
+	stroke(box, 1.5, C.STROKE)
+
+	local accent = frame(box, UDim2.new(0,3,1,-10), UDim2.new(0,6,0,5), C.ENABLED, 0)
+	corner(accent, 2)
+
+	local lbl = label(box, msg, UDim2.new(1,-20,1,0), UDim2.new(0,18,0,0), 11)
+	lbl.TextWrapped = true
+
+	task.delay(duration, function()
+		notif:Destroy()
+	end)
+end
+
+local mouseUnlockLoop = nil
+
+local function applyMouseUnlock()
+	if mouseUnlocked then
+		-- Keep overriding first-person camera's LockCenter every frame
+		if not mouseUnlockLoop then
+			mouseUnlockLoop = RunService.Heartbeat:Connect(function()
+				UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+				UserInputService.MouseIconEnabled = true
+			end)
+		end
+	else
+		-- Stop the override loop and restore lock
+		if mouseUnlockLoop then
+			mouseUnlockLoop:Disconnect()
+			mouseUnlockLoop = nil
+		end
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		UserInputService.MouseIconEnabled = false
+	end
+end
+
+local function toggleMouseUnlock()
+	mouseUnlocked = not mouseUnlocked
+	applyMouseUnlock()
+	if mouseKbLabel then
+		mouseKbLabel.Text = "Keybind: [ " .. mouseKeybind.Name .. " ]  |  " .. (mouseUnlocked and "UNLOCKED" or "LOCKED")
+		mouseKbLabel.TextColor3 = mouseUnlocked and C.ENABLED or C.SUBTEXT
+	end
+	notify(mouseUnlocked and "Mouse Unlocked" or "Mouse Locked")
+end
+
+local function rebindMouseKey()
+	if mouseKeybindConn then mouseKeybindConn:Disconnect(); mouseKeybindConn = nil end
+	mouseKeybindConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe then return end
+		if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == mouseKeybind then
+			toggleMouseUnlock()
+		end
+	end)
+end
+
+local function rebindGuiKey()
+	if guiKeybindConn then guiKeybindConn:Disconnect(); guiKeybindConn = nil end
+	guiKeybindConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe then return end
+		if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == guiKeybind then
+			guiOpen = not guiOpen
+			Main.Visible = guiOpen
+			toggleBtn.BackgroundColor3 = guiOpen and C.BG or C.DISABLED
+		end
+	end)
+end
+
+local function buildHome()
+	clearRight()
+	local root = frame(RightPanel, UDim2.new(1,0,1,0), UDim2.new(0,0,0,0), C.PANEL, 1)
+	pad(root, 14, 14, 14, 10)
+	label(root, "Ultimate Script", UDim2.new(1,0,0,18), UDim2.new(0,0,0,0), 14)
+	local desc = label(root, "Hello! Thanks for using my script. Use the keybind below to show or hide this menu. \nDm MartzyPanzy on discord to offer sum suggestions, thank you! \n --[[ V1.1 ]]--", UDim2.new(1,0,0,36), UDim2.new(0,0,0,24), 10)
+	desc.TextColor3  = C.SUBTEXT
+	desc.TextWrapped = true
+
+	local kbRow = frame(root, UDim2.new(1,0,0,28), UDim2.new(0,0,0,72), C.PANEL, 1)
+	guiKbLabel = label(kbRow, "Menu Toggle: [ " .. guiKeybind.Name .. " ]", UDim2.new(0.62,0,1,0), UDim2.new(0,0,0,0), 11)
+	guiKbLabel.TextColor3 = C.SUBTEXT
+	local kbBtn = makeButton(kbRow, "Set Key", UDim2.new(0.35,0,0,26), UDim2.new(0.65,0,0,1), 11)
+	kbBtn.MouseButton1Click:Connect(function()
+		if settingGuiBind then return end
+		settingGuiBind = true
+		kbBtn.Text = "Press any key..."
+		kbBtn.BackgroundColor3 = Color3.fromRGB(100,100,30)
+		local conn
+		conn = UserInputService.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Keyboard then
+				guiKeybind = inp.KeyCode
+				if guiKbLabel then guiKbLabel.Text = "Menu Toggle: [ " .. guiKeybind.Name .. " ]" end
+				kbBtn.Text = "Set Key"; kbBtn.BackgroundColor3 = C.ACCENT
+				settingGuiBind = false; conn:Disconnect()
+				saveConfigSoon(); rebindGuiKey()
+			end
+		end)
+	end)
+
+	local divider = frame(root, UDim2.new(1,0,0,1), UDim2.new(0,0,0,112), C.STROKE, 0)
+
+	label(root, "Unlock Mouse", UDim2.new(1,0,0,14), UDim2.new(0,0,0,122), 12)
+	local msub = label(root, "Frees the cursor while in-game. Press the keybind to toggle.", UDim2.new(1,0,0,26), UDim2.new(0,0,0,138), 10)
+	msub.TextColor3  = C.SUBTEXT
+	msub.TextWrapped = true
+
+	local mRow = frame(root, UDim2.new(1,0,0,28), UDim2.new(0,0,0,172), C.PANEL, 1)
+	mouseKbLabel = label(mRow,
+		"Keybind: [ " .. mouseKeybind.Name .. " ]  |  " .. (mouseUnlocked and "UNLOCKED" or "LOCKED"),
+		UDim2.new(0.62,0,1,0), UDim2.new(0,0,0,0), 11)
+	mouseKbLabel.TextColor3 = mouseUnlocked and C.ENABLED or C.SUBTEXT
+	local mBtn = makeButton(mRow, "Set Key", UDim2.new(0.35,0,0,26), UDim2.new(0.65,0,0,1), 11)
+	mBtn.MouseButton1Click:Connect(function()
+		if settingMouseBind then return end
+		settingMouseBind = true
+		mBtn.Text = "Press any key..."
+		mBtn.BackgroundColor3 = Color3.fromRGB(100,100,30)
+		local conn2
+		conn2 = UserInputService.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Keyboard then
+				mouseKeybind = inp.KeyCode
+				if mouseKbLabel then
+					mouseKbLabel.Text = "Keybind: [ " .. mouseKeybind.Name .. " ]  |  " .. (mouseUnlocked and "UNLOCKED" or "LOCKED")
+				end
+				mBtn.Text = "Set Key"; mBtn.BackgroundColor3 = C.ACCENT
+				settingMouseBind = false; conn2:Disconnect()
+				saveConfigSoon(); rebindMouseKey()
+			end
+		end)
+	end)
+end
+
 local catDefs = {
+	{name = "Home",      fn = buildHome},
 	{name = "Walkspeed", fn = buildWalkspeed},
 	{name = "Aimbot",    fn = buildAimbot},
 	{name = "ESP",       fn = buildESP},
@@ -1086,11 +1304,13 @@ player.CharacterAdded:Connect(function(char)
 end)
 
 loadConfig()
-buildWalkspeed()
+buildHome()
 rebindKeybind()
 rebindABEnableKey()
 rebindFlyKey()
 rebindFlyEnableKey()
+rebindGuiKey()
+rebindMouseKey()
 
 if wsEnabled then
 	wsLoop = RunService.Heartbeat:Connect(function()
